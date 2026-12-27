@@ -188,3 +188,70 @@ export function getCoreReminders(
 
   return items;
 }
+
+export interface UpcomingPrescriptionItem {
+  medicine: Medicine;
+  nextPickupDate: string | null;
+  renewalDate: string | null;
+  sortDate: string;
+}
+
+/**
+ * Returns prescription medicines (those tracking pickups or renewal/expiry dates)
+ * that are NOT already in the urgent (overdue / due-within-14-days / 1-pickup-left) list,
+ * sorted by soonest pickup or renewal date.
+ */
+export function getUpcomingPrescriptions(
+  medicines: Medicine[],
+  pickupLogs: PickupLog[],
+  urgentMedicineIds: Set<string>
+): UpcomingPrescriptionItem[] {
+  const list: UpcomingPrescriptionItem[] = [];
+
+  for (const med of medicines) {
+    if (urgentMedicineIds.has(med.id)) continue;
+
+    const nextPickupDate = getComputedNextPickupDate(med, pickupLogs);
+    const renewalDate = med.renewalDate || med.prescriptionExpiryDate;
+    const isPrescription =
+      med.pickupsLeft !== null || Boolean(nextPickupDate) || Boolean(renewalDate);
+
+    if (!isPrescription) continue;
+
+    list.push({
+      medicine: med,
+      nextPickupDate,
+      renewalDate,
+      sortDate: nextPickupDate || renewalDate || '9999-12-31',
+    });
+  }
+
+  list.sort((a, b) => {
+    const d = a.sortDate.localeCompare(b.sortDate);
+    if (d !== 0) return d;
+    return a.medicine.name.localeCompare(b.medicine.name);
+  });
+
+  return list;
+}
+
+/**
+ * Deduplicates medicines for the "Medicines & doses" overview so only 1 of each
+ * medicine appears (filtering out records where showInDoseList === false and
+ * collapsing duplicate name+strength entries).
+ */
+export function getUniqueMedicinesForDoseList(medicines: Medicine[]): Medicine[] {
+  const seen = new Set<string>();
+  const unique: Medicine[] = [];
+
+  const sorted = [...medicines].sort((a, b) => a.name.localeCompare(b.name));
+  for (const med of sorted) {
+    if (med.showInDoseList === false) continue;
+    const key = `${med.name.trim().toLowerCase()}__${med.strength.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(med);
+  }
+
+  return unique;
+}

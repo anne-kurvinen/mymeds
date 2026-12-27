@@ -1,8 +1,10 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   FileUp,
   PackageCheck,
@@ -10,9 +12,12 @@ import {
 } from 'lucide-react';
 import {
   formatFrequencyLabel,
+  formatShortDate,
   formatWeekdayDate,
   getCoreReminders,
   getLocalDateString,
+  getUniqueMedicinesForDoseList,
+  getUpcomingPrescriptions,
 } from '@/lib/reminders';
 import type { Medicine, PickupLog } from '@/lib/types';
 
@@ -33,6 +38,7 @@ export default function TodayScreen({
   onSelectMedicine,
   onLoadSampleData,
 }: TodayScreenProps) {
+  const [showUpcoming, setShowUpcoming] = useState(true);
   const now = new Date();
   const todayStr = getLocalDateString(now);
 
@@ -69,10 +75,16 @@ export default function TodayScreen({
   const reminders = getCoreReminders(medicines, pickupLogs, todayStr);
   const overdueReminders = reminders.filter((r) => r.urgency === 'overdue');
   const dueSoonReminders = reminders.filter((r) => r.urgency === 'due_soon');
+  const urgentMedIds = new Set(reminders.map((r) => r.medicine.id));
 
-  const sortedMedicines = [...medicines].sort((a, b) =>
-    a.name.localeCompare(b.name)
+  const upcomingPrescriptions = getUpcomingPrescriptions(
+    medicines,
+    pickupLogs,
+    urgentMedIds
   );
+
+  // Only 1 of each unique medicine under "Medicines & doses"
+  const uniqueMedicines = getUniqueMedicinesForDoseList(medicines);
 
   return (
     <div className="space-y-8">
@@ -82,17 +94,20 @@ export default function TodayScreen({
         <h2 className="mt-0.5 text-2xl font-bold tracking-tight text-[#1F1D20]">Today</h2>
       </div>
 
-      {/* CORE FEATURE FIRST: Pickup & Renewal Reminders (Overdue Red -> Due within 14 days Amber) */}
+      {/* CORE FEATURE FIRST: Pickups & renewals (all active prescriptions) */}
       <section aria-label="Pickups and renewals" className="space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-[#666066]">
-          Pickups &amp; renewals
-        </h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#666066]">
+            Pickups &amp; renewals
+          </h3>
+          <span className="text-xs text-[#666066]">
+            {urgentMedIds.size + upcomingPrescriptions.length} prescription
+            {urgentMedIds.size + upcomingPrescriptions.length === 1 ? '' : 's'}
+          </span>
+        </div>
 
-        {reminders.length === 0 ? (
-          <div className="rounded-2xl border border-[#EAE5E3] bg-white px-4 py-3.5 text-sm text-[#666066]">
-            No pickups or prescription renewals due in the next 14 days.
-          </div>
-        ) : (
+        {/* Urgent: Overdue (red) and Due within 14 days / 1 pickup left (amber) */}
+        {reminders.length > 0 ? (
           <div className="space-y-2.5">
             {[...overdueReminders, ...dueSoonReminders].map((item) => {
               const isOverdue = item.urgency === 'overdue';
@@ -138,7 +153,8 @@ export default function TodayScreen({
                   </button>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    {item.kind === 'pickup' ? (
+                    {item.kind === 'pickup' ||
+                    (item.medicine.pickupsLeft !== null && item.medicine.pickupsLeft > 0) ? (
                       <button
                         type="button"
                         onClick={() => onMarkPickedUp(item.medicine.id)}
@@ -161,22 +177,93 @@ export default function TodayScreen({
               );
             })}
           </div>
+        ) : (
+          <div className="rounded-2xl border border-[#EAE5E3] bg-white px-4 py-3.5 text-sm text-[#666066]">
+            No pickups or prescription renewals due in the next 14 days.
+          </div>
+        )}
+
+        {/* All remaining prescriptions from Aktuella recept, sorted by next pickup/renewal date */}
+        {upcomingPrescriptions.length > 0 && (
+          <div className="overflow-hidden rounded-2xl border border-[#EAE5E3] bg-white">
+            <button
+              type="button"
+              onClick={() => setShowUpcoming((v) => !v)}
+              className="flex min-h-[44px] w-full items-center justify-between bg-[#FAF8F8] px-4 py-2.5 text-left text-xs font-semibold text-[#666066] hover:text-[#1F1D20]"
+            >
+              <span>Upcoming prescriptions ({upcomingPrescriptions.length})</span>
+              {showUpcoming ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </button>
+
+            {showUpcoming && (
+              <div className="divide-y divide-[#EFEAE8]">
+                {upcomingPrescriptions.map((item) => (
+                  <div
+                    key={item.medicine.id}
+                    className="flex flex-col justify-between gap-2.5 px-4 py-3 sm:flex-row sm:items-center"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectMedicine(item.medicine.id)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="text-sm font-semibold text-[#1F1D20]">
+                        {item.medicine.name}
+                        {item.medicine.strength && (
+                          <span className="ml-1.5 font-normal text-[#666066]">
+                            {item.medicine.strength}
+                          </span>
+                        )}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#666066]">
+                        {item.medicine.pickupsLeft !== null
+                          ? `${item.medicine.pickupsLeft} pickup${item.medicine.pickupsLeft === 1 ? '' : 's'} left`
+                          : 'Pickups not stated'}
+                        {item.nextPickupDate
+                          ? ` · Next pickup ${formatShortDate(item.nextPickupDate)}`
+                          : ''}
+                        {item.renewalDate
+                          ? ` · Expires ${formatShortDate(item.renewalDate)}`
+                          : ''}
+                      </p>
+                    </button>
+
+                    {(item.medicine.pickupsLeft === null ||
+                      item.medicine.pickupsLeft > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkPickedUp(item.medicine.id)}
+                        className="flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#EAE5E3] bg-[#FAF8F8] px-3 text-xs font-semibold text-[#1F1D20] transition hover:bg-[#FDECE7] hover:text-[#C81E4B]"
+                      >
+                        <PackageCheck className="h-3.5 w-3.5" />
+                        Mark picked up
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </section>
 
-      {/* Clean overview list of all medicines and their exact doses (no Take buttons) */}
+      {/* Clean overview list: ONLY 1 of each unique medicine & its dose */}
       <section aria-label="Medicines and doses" className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#666066]">
             Medicines &amp; doses
           </h3>
           <span className="text-xs text-[#666066]">
-            {sortedMedicines.length} medicine{sortedMedicines.length === 1 ? '' : 's'}
+            {uniqueMedicines.length} medicine{uniqueMedicines.length === 1 ? '' : 's'}
           </span>
         </div>
 
-        <div className="overflow-hidden rounded-2xl border border-[#EAE5E3] bg-white divide-y divide-[#EFEAE8]">
-          {sortedMedicines.map((med) => (
+        <div className="divide-y divide-[#EFEAE8] overflow-hidden rounded-2xl border border-[#EAE5E3] bg-white">
+          {uniqueMedicines.map((med) => (
             <button
               key={med.id}
               type="button"

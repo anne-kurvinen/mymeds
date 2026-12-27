@@ -80,6 +80,9 @@ export default function MedicineDetailScreen({
   );
   const [renewalDate, setRenewalDate] = useState<string>(medicine.renewalDate || '');
   const [notes, setNotes] = useState<string>(medicine.notes || '');
+  const [showInDoseList, setShowInDoseList] = useState<boolean>(
+    medicine.showInDoseList !== false
+  );
 
   const [savedMsg, setSavedMsg] = useState(false);
   const [pdfNotice, setPdfNotice] = useState<string | null>(null);
@@ -115,6 +118,7 @@ export default function MedicineDetailScreen({
       prescriptionExpiryDate: prescriptionExpiryDate || null,
       renewalDate: renewalDate || null,
       notes: notes.trim(),
+      showInDoseList,
       updatedAt: new Date().toISOString(),
     });
 
@@ -423,6 +427,16 @@ export default function MedicineDetailScreen({
             onChange={(e) => setNotes(e.target.value)}
             className="mt-1 w-full rounded-xl border border-[#EAE5E3] p-3 text-sm outline-none focus:border-[#C81E4B]"
           />
+        </label>
+
+        <label className="flex min-h-[44px] items-center gap-2.5 text-sm text-[#1F1D20]">
+          <input
+            type="checkbox"
+            checked={showInDoseList}
+            onChange={(e) => setShowInDoseList(e.target.checked)}
+            className="h-4 w-4 accent-[#C81E4B]"
+          />
+          <span>Show in Today&apos;s &ldquo;Medicines &amp; doses&rdquo; list</span>
         </label>
 
         <button

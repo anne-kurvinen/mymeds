@@ -17,6 +17,7 @@ export interface Medicine {
   prescriptionExpiryDate: string | null; // YYYY-MM-DD
   renewalDate: string | null; // YYYY-MM-DD
   notes: string;
+  showInDoseList?: boolean; // Defaults to true; false hides duplicate/secondary Rx from Medicines & doses
   pdfId: string | null;
   pdfFilename?: string | null;
   createdAt: string;
