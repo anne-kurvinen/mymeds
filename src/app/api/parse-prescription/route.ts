@@ -1,7 +1,4 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/server/auth';
-import { saveUserPdfFile, updateDb } from '@/lib/server/db';
 import type {
   ExtractedFieldConfidence,
   ExtractedMedicineCandidate,
@@ -54,13 +51,19 @@ function sanitizeCandidate(raw: Record<string, unknown>, index: number): Extract
 
   const rawInterval = raw.intervalDays ?? raw.interval_days;
   const intervalDays =
-    rawInterval !== null && rawInterval !== undefined && rawInterval !== '' && Number.isFinite(Number(rawInterval))
+    rawInterval !== null &&
+    rawInterval !== undefined &&
+    rawInterval !== '' &&
+    Number.isFinite(Number(rawInterval))
       ? Math.max(1, Math.round(Number(rawInterval)))
       : null;
 
   const rawPickups = raw.pickupsLeft ?? raw.pickups_left;
   const pickupsLeft =
-    rawPickups !== null && rawPickups !== undefined && rawPickups !== '' && Number.isFinite(Number(rawPickups))
+    rawPickups !== null &&
+    rawPickups !== undefined &&
+    rawPickups !== '' &&
+    Number.isFinite(Number(rawPickups))
       ? Math.max(0, Math.round(Number(rawPickups)))
       : null;
 
@@ -117,11 +120,6 @@ function buildEmptyCandidate(): ExtractedMedicineCandidate {
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getCurrentUser();
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
   try {
     const formData = await req.formData();
     const file = formData.get('file');
@@ -149,38 +147,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const arrayBuffer = await file.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    // Save PDF privately for this account owner
-    const pdfId = `pdf-${crypto.randomBytes(8).toString('hex')}`;
-    const storagePath = saveUserPdfFile(user.id, pdfId, buffer);
-    const filename = file.name || 'prescription.pdf';
-
-    updateDb((db) => {
-      db.pdfs.push({
-        id: pdfId,
-        userId: user.id,
-        filename,
-        storagePath,
-        sizeBytes: buffer.length,
-        uploadedAt: new Date().toISOString(),
-      });
-    });
-
     const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json({
-        pdfId,
-        pdfFilename: filename,
         medicines: [buildEmptyCandidate()],
         aiWarning:
-          'Your PDF was saved privately, but ANTHROPIC_API_KEY is not configured in .env.local yet. You can fill in the medicine details below and save, or add ANTHROPIC_API_KEY to enable automatic Claude PDF extraction.',
+          'Your PDF was saved locally in this browser, but ANTHROPIC_API_KEY is not configured in environment variables yet. You can fill in the medicine details below and save, or add ANTHROPIC_API_KEY in Vercel Project Settings to enable automatic Claude PDF reading.',
       });
     }
 
+    const arrayBuffer = await file.arrayBuffer();
+    const base64Pdf = Buffer.from(arrayBuffer).toString('base64');
     const model = process.env.ANTHROPIC_MODEL?.trim() || 'claude-sonnet-4-20250514';
-    const base64Pdf = buffer.toString('base64');
 
     const prompt = [
       'Read this prescription PDF and extract every medicine listed.',
@@ -238,10 +216,8 @@ export async function POST(req: NextRequest) {
       const errBody = await anthropicRes.text();
       console.error('Claude API error:', anthropicRes.status, errBody);
       return NextResponse.json({
-        pdfId,
-        pdfFilename: filename,
         medicines: [buildEmptyCandidate()],
-        aiWarning: `Claude API returned status ${anthropicRes.status}. Your PDF is saved — please enter or correct the medicine fields below.`,
+        aiWarning: `Claude API returned status ${anthropicRes.status}. Your PDF is saved locally — please enter or correct the medicine fields below.`,
       });
     }
 
@@ -255,7 +231,6 @@ export async function POST(req: NextRequest) {
       .join('\n')
       .trim();
 
-    // Strip optional markdown fences if model included them
     const jsonText = rawText
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/i, '')
@@ -276,11 +251,7 @@ export async function POST(req: NextRequest) {
         ? rawList.map((item, i) => sanitizeCandidate(item, i))
         : [buildEmptyCandidate()];
 
-    return NextResponse.json({
-      pdfId,
-      pdfFilename: filename,
-      medicines,
-    });
+    return NextResponse.json({ medicines });
   } catch (err) {
     console.error('Parse PDF prescription error:', err);
     return NextResponse.json(

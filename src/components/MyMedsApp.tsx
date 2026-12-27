@@ -2,10 +2,17 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarCheck2, Pill, Plus, Settings } from 'lucide-react';
-import { getCoreReminders, getLocalDateString } from '@/lib/reminders';
-import type { AccountDataBundle, DoseLog, Medicine, PickupLog, UserPublic } from '@/lib/types';
+import {
+  buildSampleData,
+  clearAllLocalPdfs,
+  generateId,
+  getEmptyStore,
+  loadLocalStore,
+  saveLocalStore,
+} from '@/lib/clientStore';
+import { addDays, getCoreReminders, getLocalDateString } from '@/lib/reminders';
+import type { LocalStoreState, Medicine, PickupLog } from '@/lib/types';
 import AddPrescriptionScreen from './AddPrescriptionScreen';
-import AuthScreen from './AuthScreen';
 import MedicineDetailScreen from './MedicineDetailScreen';
 import MedicinesScreen from './MedicinesScreen';
 import SettingsScreen from './SettingsScreen';
@@ -14,12 +21,8 @@ import TodayScreen from './TodayScreen';
 type Screen = 'today' | 'medicines' | 'add' | 'detail' | 'settings';
 
 export default function MyMedsApp() {
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [user, setUser] = useState<UserPublic | null>(null);
-  const [medicines, setMedicines] = useState<Medicine[]>([]);
-  const [doseLogs, setDoseLogs] = useState<DoseLog[]>([]);
-  const [pickupLogs, setPickupLogs] = useState<PickupLog[]>([]);
-
+  const [hydrated, setHydrated] = useState(false);
+  const [store, setStore] = useState<LocalStoreState>(getEmptyStore);
   const [screen, setScreen] = useState<Screen>('today');
   const [selectedMedId, setSelectedMedId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -31,71 +34,114 @@ export default function MyMedsApp() {
     }, 3500);
   }, []);
 
-  const refreshAccount = useCallback(async () => {
-    try {
-      const res = await fetch('/api/account', { cache: 'no-store' });
-      if (!res.ok) {
-        setUser(null);
-        setMedicines([]);
-        setDoseLogs([]);
-        setPickupLogs([]);
-        return;
-      }
-      const data = (await res.json()) as AccountDataBundle;
-      setUser(data.user);
-      setMedicines(data.medicines || []);
-      setDoseLogs(data.doseLogs || []);
-      setPickupLogs(data.pickupLogs || []);
-    } catch {
-      setUser(null);
-    } finally {
-      setCheckingAuth(false);
-    }
+  useEffect(() => {
+    setStore(loadLocalStore());
+    setHydrated(true);
   }, []);
 
   useEffect(() => {
-    refreshAccount();
-  }, [refreshAccount]);
+    if (!hydrated) return;
+    saveLocalStore(store);
+  }, [store, hydrated]);
 
-  async function handleAuthenticated(loggedInUser: UserPublic) {
-    setUser(loggedInUser);
-    setCheckingAuth(true);
-    await refreshAccount();
+  function handleSaveNewMedicines(newMeds: Medicine[]) {
+    setStore((prev) => ({
+      ...prev,
+      medicines: [...prev.medicines, ...newMeds],
+    }));
     setScreen('today');
+    showToast(
+      `Saved ${newMeds.length} medicine${newMeds.length === 1 ? '' : 's'}`
+    );
   }
 
-  async function handleSignOut() {
-    await fetch('/api/auth/signout', { method: 'POST' });
-    setUser(null);
-    setMedicines([]);
-    setDoseLogs([]);
-    setPickupLogs([]);
+  function handleUpdateMedicine(updated: Medicine) {
+    setStore((prev) => ({
+      ...prev,
+      medicines: prev.medicines.map((m) => (m.id === updated.id ? updated : m)),
+    }));
+  }
+
+  function handleDeleteMedicine(medicineId: string) {
+    setStore((prev) => ({
+      ...prev,
+      medicines: prev.medicines.filter((m) => m.id !== medicineId),
+      pickupLogs: prev.pickupLogs.filter((p) => p.medicineId !== medicineId),
+    }));
     setSelectedMedId(null);
-    setScreen('today');
+    setScreen('medicines');
+    showToast('Medicine deleted');
   }
 
   async function handleMarkPickedUp(medicineId: string) {
-    const res = await fetch('/api/pickups', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const todayStr = getLocalDateString();
+    const nowIso = new Date().toISOString();
+
+    setStore((prev) => {
+      const target = prev.medicines.find((m) => m.id === medicineId);
+      if (!target) return prev;
+
+      const nextPickupsLeft =
+        target.pickupsLeft !== null ? Math.max(0, target.pickupsLeft - 1) : null;
+      const interval = target.pickupIntervalDays > 0 ? target.pickupIntervalDays : 90;
+      const nextPickupDate =
+        nextPickupsLeft !== null && nextPickupsLeft <= 0
+          ? null
+          : addDays(todayStr, interval);
+
+      const newLog: PickupLog = {
+        id: generateId('pick'),
         medicineId,
-        pickedUpDate: getLocalDateString(),
-      }),
+        pickedUpDate: todayStr,
+        createdAt: nowIso,
+      };
+
+      return {
+        ...prev,
+        medicines: prev.medicines.map((m) =>
+          m.id === medicineId
+            ? {
+                ...m,
+                pickupsLeft: nextPickupsLeft,
+                nextPickupDate,
+                updatedAt: nowIso,
+              }
+            : m
+        ),
+        pickupLogs: [...prev.pickupLogs, newLog],
+      };
     });
-    if (res.ok) {
-      await refreshAccount();
-      showToast('Pickup marked — pickups left updated');
-    }
+
+    showToast('Pickup marked — pickups left updated');
   }
 
   async function handleLoadSampleData() {
-    const res = await fetch('/api/account/demo', { method: 'POST' });
-    if (res.ok) {
-      await refreshAccount();
-      setScreen('today');
-      showToast('Added 5 sample medicines');
-    }
+    const sample = buildSampleData();
+    setStore((prev) => ({
+      ...prev,
+      medicines: [...prev.medicines, ...sample.medicines],
+      pickupLogs: [...prev.pickupLogs, ...sample.pickupLogs],
+    }));
+    setScreen('today');
+    showToast('Added 5 sample medicines');
+  }
+
+  function handleImportBackup(imported: LocalStoreState) {
+    setStore({
+      version: 1,
+      medicines: imported.medicines,
+      pickupLogs: imported.pickupLogs,
+    });
+    setScreen('today');
+    showToast(`Imported ${imported.medicines.length} medicines`);
+  }
+
+  async function handleClearAll() {
+    await clearAllLocalPdfs();
+    setStore(getEmptyStore());
+    setSelectedMedId(null);
+    setScreen('today');
+    showToast('All local data cleared');
   }
 
   function openMedicineDetail(medId: string) {
@@ -103,29 +149,16 @@ export default function MyMedsApp() {
     setScreen('detail');
   }
 
-  if (checkingAuth) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F8] text-sm text-[#666066]">
-        Loading MyMeds…
-      </div>
-    );
-  }
-
-  // Screen 1: Sign up / Sign in
-  if (!user) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
-  }
-
   const todayStr = getLocalDateString();
-  const reminders = getCoreReminders(medicines, pickupLogs, todayStr);
+  const reminders = getCoreReminders(store.medicines, store.pickupLogs, todayStr);
   const overdueCount = reminders.filter((r) => r.urgency === 'overdue').length;
   const selectedMed = selectedMedId
-    ? medicines.find((m) => m.id === selectedMedId) || null
+    ? store.medicines.find((m) => m.id === selectedMedId) || null
     : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-[#FAF8F8]">
-      {/* Top Bar: Mobile shows Logo + Settings; Desktop shows Logo + Today, Medicines, Add, Settings */}
+      {/* Top Bar */}
       <header className="sticky top-0 z-20 border-b border-[#EAE5E3] bg-white/95 backdrop-blur-sm">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
           <button
@@ -190,7 +223,9 @@ export default function MyMedsApp() {
               }`}
             >
               Medicines
-              <span className="text-xs font-normal text-[#666066]">({medicines.length})</span>
+              <span className="text-xs font-normal text-[#666066]">
+                ({store.medicines.length})
+              </span>
             </button>
 
             <button
@@ -238,62 +273,61 @@ export default function MyMedsApp() {
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-24 pt-6 sm:px-6 md:pb-12">
-        {screen === 'today' && (
-          <TodayScreen
-            medicines={medicines}
-            pickupLogs={pickupLogs}
-            onMarkPickedUp={handleMarkPickedUp}
-            onOpenAdd={() => setScreen('add')}
-            onSelectMedicine={openMedicineDetail}
-            onLoadSampleData={handleLoadSampleData}
-          />
-        )}
+        {!hydrated ? (
+          <div className="space-y-3 py-6">
+            <div className="h-20 animate-pulse rounded-2xl bg-[#EFEAE8]" />
+            <div className="h-40 animate-pulse rounded-2xl bg-[#EFEAE8]/70" />
+          </div>
+        ) : (
+          <>
+            {screen === 'today' && (
+              <TodayScreen
+                medicines={store.medicines}
+                pickupLogs={store.pickupLogs}
+                onMarkPickedUp={handleMarkPickedUp}
+                onOpenAdd={() => setScreen('add')}
+                onSelectMedicine={openMedicineDetail}
+                onLoadSampleData={handleLoadSampleData}
+              />
+            )}
 
-        {screen === 'add' && (
-          <AddPrescriptionScreen
-            onSaved={async () => {
-              await refreshAccount();
-              setScreen('today');
-              showToast('Medicines saved');
-            }}
-            onCancel={() => setScreen('today')}
-          />
-        )}
+            {screen === 'add' && (
+              <AddPrescriptionScreen
+                onSaveMedicines={handleSaveNewMedicines}
+                onCancel={() => setScreen('today')}
+              />
+            )}
 
-        {screen === 'medicines' && (
-          <MedicinesScreen
-            medicines={medicines}
-            pickupLogs={pickupLogs}
-            onSelectMedicine={openMedicineDetail}
-            onOpenAdd={() => setScreen('add')}
-          />
-        )}
+            {screen === 'medicines' && (
+              <MedicinesScreen
+                medicines={store.medicines}
+                pickupLogs={store.pickupLogs}
+                onSelectMedicine={openMedicineDetail}
+                onOpenAdd={() => setScreen('add')}
+              />
+            )}
 
-        {screen === 'detail' && selectedMed && (
-          <MedicineDetailScreen
-            key={selectedMed.id}
-            medicine={selectedMed}
-            doseLogs={doseLogs}
-            pickupLogs={pickupLogs}
-            onBack={() => setScreen('medicines')}
-            onUpdated={refreshAccount}
-            onMarkPickedUp={handleMarkPickedUp}
-            onDeleted={async () => {
-              await refreshAccount();
-              setSelectedMedId(null);
-              setScreen('medicines');
-              showToast('Medicine deleted');
-            }}
-          />
-        )}
+            {screen === 'detail' && selectedMed && (
+              <MedicineDetailScreen
+                key={selectedMed.id}
+                medicine={selectedMed}
+                pickupLogs={store.pickupLogs}
+                onBack={() => setScreen('medicines')}
+                onUpdateMedicine={handleUpdateMedicine}
+                onMarkPickedUp={handleMarkPickedUp}
+                onDeleteMedicine={handleDeleteMedicine}
+              />
+            )}
 
-        {screen === 'settings' && (
-          <SettingsScreen
-            user={user}
-            medicineCount={medicines.length}
-            onSignOut={handleSignOut}
-            onLoadSampleData={handleLoadSampleData}
-          />
+            {screen === 'settings' && (
+              <SettingsScreen
+                store={store}
+                onLoadSampleData={handleLoadSampleData}
+                onImportBackup={handleImportBackup}
+                onClearAll={handleClearAll}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -306,7 +340,7 @@ export default function MyMedsApp() {
         </div>
       )}
 
-      {/* Mobile Bottom Navigation: Exactly 3 tabs — Today, Medicines, Add */}
+      {/* Mobile Bottom Navigation: 3 tabs — Today, Medicines, Add */}
       <nav
         aria-label="Mobile navigation"
         className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#EAE5E3] bg-white/95 px-3 py-2 backdrop-blur-sm md:hidden"

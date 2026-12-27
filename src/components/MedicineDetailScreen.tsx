@@ -6,19 +6,17 @@ import {
   Check,
   ExternalLink,
   FileText,
-  Loader2,
   PackageCheck,
   Plus,
   Trash2,
 } from 'lucide-react';
+import { openPdfLocally } from '@/lib/clientStore';
 import {
+  formatFrequencyLabel,
   formatShortDate,
   getComputedNextPickupDate,
-  getIntervalNextDueDate,
-  getLocalDateString,
 } from '@/lib/reminders';
 import type {
-  DoseLog,
   FrequencyType,
   Medicine,
   PickupLog,
@@ -27,12 +25,11 @@ import type {
 
 interface MedicineDetailScreenProps {
   medicine: Medicine;
-  doseLogs: DoseLog[];
   pickupLogs: PickupLog[];
   onBack: () => void;
-  onUpdated: () => Promise<void>;
+  onUpdateMedicine: (updated: Medicine) => void;
   onMarkPickedUp: (medicineId: string) => Promise<void>;
-  onDeleted: () => Promise<void>;
+  onDeleteMedicine: (medicineId: string) => void;
 }
 
 const FREQUENCY_OPTIONS: Array<{ value: FrequencyType; label: string }> = [
@@ -46,16 +43,13 @@ const TOD_OPTIONS: TimeOfDayCategory[] = ['Morning', 'Evening', 'Not stated'];
 
 export default function MedicineDetailScreen({
   medicine,
-  doseLogs,
   pickupLogs,
   onBack,
-  onUpdated,
+  onUpdateMedicine,
   onMarkPickedUp,
-  onDeleted,
+  onDeleteMedicine,
 }: MedicineDetailScreenProps) {
-  const todayStr = getLocalDateString();
   const nextPickupDate = getComputedNextPickupDate(medicine, pickupLogs);
-  const intervalNextDue = getIntervalNextDueDate(medicine, doseLogs, todayStr);
   const medPickups = pickupLogs
     .filter((p) => p.medicineId === medicine.id)
     .sort((a, b) => b.pickedUpDate.localeCompare(a.pickedUpDate));
@@ -87,9 +81,8 @@ export default function MedicineDetailScreen({
   const [renewalDate, setRenewalDate] = useState<string>(medicine.renewalDate || '');
   const [notes, setNotes] = useState<string>(medicine.notes || '');
 
-  const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   function addTime() {
@@ -101,68 +94,47 @@ export default function MedicineDetailScreen({
     setTimesOfDay((prev) => prev.filter((item) => item !== t));
   }
 
-  async function handleSave(e: React.FormEvent) {
+  function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
-    setSaving(true);
+    onUpdateMedicine({
+      ...medicine,
+      name: name.trim() || medicine.name,
+      strength: strength.trim(),
+      doseText: doseText.trim(),
+      frequencyType,
+      intervalDays:
+        frequencyType === 'every_n_days' && intervalDays
+          ? Math.max(1, Math.round(Number(intervalDays)))
+          : null,
+      timesOfDay: frequencyType === 'fixed_times' ? timesOfDay : [],
+      timeOfDayCategory,
+      pickupsLeft:
+        pickupsLeft === '' ? null : Math.max(0, Math.round(Number(pickupsLeft))),
+      pickupIntervalDays: Number(pickupIntervalDays) > 0 ? Math.round(Number(pickupIntervalDays)) : 90,
+      nextPickupDate: manualNextPickup || null,
+      prescriptionExpiryDate: prescriptionExpiryDate || null,
+      renewalDate: renewalDate || null,
+      notes: notes.trim(),
+      updatedAt: new Date().toISOString(),
+    });
 
-    try {
-      const res = await fetch(`/api/medicines/${medicine.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          strength: strength.trim(),
-          doseText: doseText.trim(),
-          frequencyType,
-          intervalDays:
-            frequencyType === 'every_n_days' && intervalDays
-              ? Number(intervalDays)
-              : null,
-          timesOfDay: frequencyType === 'fixed_times' ? timesOfDay : [],
-          timeOfDayCategory,
-          pickupsLeft: pickupsLeft === '' ? null : Number(pickupsLeft),
-          pickupIntervalDays: Number(pickupIntervalDays) || 90,
-          nextPickupDate: manualNextPickup || null,
-          prescriptionExpiryDate: prescriptionExpiryDate || null,
-          renewalDate: renewalDate || null,
-          notes: notes.trim(),
-        }),
-      });
-
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setError(data.error || 'Unable to save changes.');
-        return;
-      }
-
-      await onUpdated();
-      setSavedMsg(true);
-      setTimeout(() => setSavedMsg(false), 2500);
-    } catch {
-      setError('Network error while saving.');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleDelete() {
-    try {
-      const res = await fetch(`/api/medicines/${medicine.id}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        await onDeleted();
-      }
-    } catch {
-      setError('Could not delete medicine.');
-    }
+    setSavedMsg(true);
+    setTimeout(() => setSavedMsg(false), 2500);
   }
 
   async function handlePickupClick() {
     await onMarkPickedUp(medicine.id);
     if (medicine.pickupsLeft !== null) {
       setPickupsLeft(String(Math.max(0, medicine.pickupsLeft - 1)));
+    }
+  }
+
+  async function handleOpenPdf() {
+    if (!medicine.pdfId) return;
+    setPdfNotice(null);
+    const opened = await openPdfLocally(medicine.pdfId);
+    if (!opened) {
+      setPdfNotice('PDF file is not stored in this browser.');
     }
   }
 
@@ -197,6 +169,10 @@ export default function MedicineDetailScreen({
             </p>
             <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#666066]">
               <span>
+                Frequency:{' '}
+                <strong className="text-[#1F1D20]">{formatFrequencyLabel(medicine)}</strong>
+              </span>
+              <span>
                 Pickups left:{' '}
                 <strong className="text-[#1F1D20]">
                   {medicine.pickupsLeft !== null ? medicine.pickupsLeft : 'Not stated'}
@@ -206,12 +182,6 @@ export default function MedicineDetailScreen({
                 Next pickup:{' '}
                 <strong className="text-[#1F1D20]">{formatShortDate(nextPickupDate)}</strong>
               </span>
-              {medicine.frequencyType === 'every_n_days' && intervalNextDue && (
-                <span>
-                  Next dose due:{' '}
-                  <strong className="text-[#1F1D20]">{formatShortDate(intervalNextDue)}</strong>
-                </span>
-              )}
             </div>
           </div>
 
@@ -227,24 +197,26 @@ export default function MedicineDetailScreen({
           )}
         </div>
 
-        {/* Saved Prescription PDF (visible only to account owner) */}
+        {/* Saved Prescription PDF (stored locally in IndexedDB) */}
         {medicine.pdfId && (
-          <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FAF8F8] px-3.5 py-2.5">
-            <div className="flex min-w-0 items-center gap-2 text-xs text-[#1F1D20]">
-              <FileText className="h-4 w-4 shrink-0 text-[#C81E4B]" />
-              <span className="truncate font-medium">
-                {medicine.pdfFilename || 'Prescription.pdf'}
-              </span>
+          <div className="mt-4 space-y-1.5">
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAF8F8] px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-[#1F1D20]">
+                <FileText className="h-4 w-4 shrink-0 text-[#C81E4B]" />
+                <span className="truncate font-medium">
+                  {medicine.pdfFilename || 'Prescription.pdf'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenPdf}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#EAE5E3] bg-white px-3 text-xs font-semibold text-[#1F1D20] hover:bg-[#FDECE7]"
+              >
+                Open PDF
+                <ExternalLink className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <a
-              href={`/api/pdfs/${medicine.pdfId}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#EAE5E3] bg-white px-3 text-xs font-semibold text-[#1F1D20] hover:bg-[#FDECE7]"
-            >
-              Open PDF
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+            {pdfNotice && <p className="text-xs text-[#D97706]">{pdfNotice}</p>}
           </div>
         )}
       </div>
@@ -265,12 +237,6 @@ export default function MedicineDetailScreen({
             </span>
           )}
         </div>
-
-        {error && (
-          <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-sm text-[#DC2626]">
-            {error}
-          </div>
-        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="block">
@@ -461,10 +427,9 @@ export default function MedicineDetailScreen({
 
         <button
           type="submit"
-          disabled={saving}
-          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C81E4B] px-5 text-sm font-semibold text-white transition hover:bg-[#A6173E] disabled:opacity-60"
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C81E4B] px-5 text-sm font-semibold text-white transition hover:bg-[#A6173E]"
         >
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          <Check className="h-4 w-4" />
           Save changes
         </button>
       </form>
@@ -503,7 +468,7 @@ export default function MedicineDetailScreen({
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={handleDelete}
+              onClick={() => onDeleteMedicine(medicine.id)}
               className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl bg-[#DC2626] text-sm font-semibold text-white"
             >
               Confirm delete

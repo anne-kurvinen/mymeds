@@ -11,14 +11,16 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { generateId, savePdfLocally } from '@/lib/clientStore';
 import type {
   ExtractedMedicineCandidate,
   FrequencyType,
+  Medicine,
   TimeOfDayCategory,
 } from '@/lib/types';
 
 interface AddPrescriptionScreenProps {
-  onSaved: () => Promise<void>;
+  onSaveMedicines: (medicines: Medicine[]) => void;
   onCancel: () => void;
 }
 
@@ -60,7 +62,7 @@ function createBlankCandidate(): ExtractedMedicineCandidate {
 }
 
 export default function AddPrescriptionScreen({
-  onSaved,
+  onSaveMedicines,
   onCancel,
 }: AddPrescriptionScreenProps) {
   const [step, setStep] = useState<'upload' | 'confirm'>('upload');
@@ -71,7 +73,6 @@ export default function AddPrescriptionScreen({
   const [aiWarning, setAiWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
   const [timeInputs, setTimeInputs] = useState<Record<string, string>>({});
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -94,6 +95,9 @@ export default function AddPrescriptionScreen({
     setIsUploading(true);
 
     try {
+      // Save PDF privately in this browser's IndexedDB
+      const savedPdf = await savePdfLocally(selectedFile);
+
       const formData = new FormData();
       formData.append('file', selectedFile);
 
@@ -103,8 +107,6 @@ export default function AddPrescriptionScreen({
       });
 
       const data = (await res.json()) as {
-        pdfId?: string;
-        pdfFilename?: string;
         medicines?: ExtractedMedicineCandidate[];
         aiWarning?: string;
         error?: string;
@@ -115,8 +117,8 @@ export default function AddPrescriptionScreen({
         return;
       }
 
-      setPdfId(data.pdfId || null);
-      setPdfFilename(data.pdfFilename || selectedFile.name);
+      setPdfId(savedPdf.pdfId);
+      setPdfFilename(savedPdf.filename);
       setCandidates(data.medicines);
       setAiWarning(data.aiWarning || null);
       setStep('confirm');
@@ -166,7 +168,7 @@ export default function AddPrescriptionScreen({
     );
   }
 
-  async function handleConfirmSave(e: React.FormEvent) {
+  function handleConfirmSave(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
@@ -181,52 +183,35 @@ export default function AddPrescriptionScreen({
         setError(`Please select a frequency for "${med.name}".`);
         return;
       }
-      if (med.frequencyType === 'fixed_times' && med.timesOfDay.length === 0) {
-        setError(`Please add at least one time for "${med.name}", or change its frequency.`);
-        return;
-      }
       if (med.frequencyType === 'every_n_days' && (!med.intervalDays || med.intervalDays < 1)) {
         setError(`Please enter the interval in days for "${med.name}".`);
         return;
       }
     }
 
-    setIsSaving(true);
-    try {
-      const res = await fetch('/api/medicines', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pdfId,
-          medicines: valid.map((c) => ({
-            name: c.name.trim(),
-            strength: c.strength.trim(),
-            doseText: c.doseText.trim(),
-            frequencyType: c.frequencyType || 'fixed_times',
-            intervalDays: c.frequencyType === 'every_n_days' ? c.intervalDays : null,
-            timesOfDay: c.frequencyType === 'fixed_times' ? c.timesOfDay : [],
-            timeOfDayCategory: c.timeOfDayCategory || 'Not stated',
-            pickupsLeft: c.pickupsLeft,
-            prescriptionExpiryDate: c.expiryDate || null,
-            renewalDate: c.renewalDate || c.expiryDate || null,
-            notes: c.notes.trim(),
-            pdfId,
-          })),
-        }),
-      });
+    const nowIso = new Date().toISOString();
+    const records: Medicine[] = valid.map((c) => ({
+      id: generateId('med'),
+      name: c.name.trim(),
+      strength: c.strength.trim(),
+      doseText: c.doseText.trim(),
+      frequencyType: c.frequencyType || 'fixed_times',
+      intervalDays: c.frequencyType === 'every_n_days' ? c.intervalDays : null,
+      timesOfDay: c.frequencyType === 'fixed_times' ? c.timesOfDay : [],
+      timeOfDayCategory: c.timeOfDayCategory || 'Not stated',
+      pickupsLeft: c.pickupsLeft,
+      pickupIntervalDays: 90,
+      nextPickupDate: null,
+      prescriptionExpiryDate: c.expiryDate || null,
+      renewalDate: c.renewalDate || c.expiryDate || null,
+      notes: c.notes.trim(),
+      pdfId,
+      pdfFilename,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }));
 
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setError(data.error || 'Could not save medicines.');
-        return;
-      }
-
-      await onSaved();
-    } catch {
-      setError('Network error while saving medicines.');
-    } finally {
-      setIsSaving(false);
-    }
+    onSaveMedicines(records);
   }
 
   function needsReview(score: number, isEmpty: boolean) {
@@ -344,7 +329,6 @@ export default function AddPrescriptionScreen({
             </p>
           </div>
 
-          {/* Mandatory medical disclaimer */}
           <div className="flex items-start gap-2.5 rounded-2xl border border-[#EAE5E3] bg-[#FDECE7]/60 px-4 py-3 text-sm font-medium text-[#1F1D20]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C81E4B]" />
             <p>This app does not replace advice from your doctor or pharmacist.</p>
@@ -354,7 +338,7 @@ export default function AddPrescriptionScreen({
             <div className="flex items-center gap-2 rounded-xl border border-[#EAE5E3] bg-white px-3.5 py-2.5 text-xs text-[#666066]">
               <FileText className="h-4 w-4 text-[#C81E4B]" />
               <span>
-                Attached PDF: <strong className="text-[#1F1D20]">{pdfFilename}</strong> (visible only to your account)
+                Attached PDF: <strong className="text-[#1F1D20]">{pdfFilename}</strong> (saved privately on this device)
               </span>
             </div>
           )}
@@ -381,9 +365,6 @@ export default function AddPrescriptionScreen({
                 cand.pickupsLeft === null
               );
               const expiryFlag = needsReview(cand.confidence.expiryDate, !cand.expiryDate);
-              const timesFlag =
-                cand.frequencyType === 'fixed_times' &&
-                needsReview(cand.confidence.timesOfDay, cand.timesOfDay.length === 0);
 
               return (
                 <div
@@ -464,7 +445,7 @@ export default function AddPrescriptionScreen({
                       onChange={(e) =>
                         updateCandidate(cand.tempId, { doseText: e.target.value })
                       }
-                      placeholder='e.g. "0.75 tablet / day" or "24-28 units at meals"'
+                      placeholder='e.g. "0.75 tablet once daily" or "24-28 units at meals"'
                       className={`mt-1 min-h-[44px] w-full rounded-xl border px-3 text-sm outline-none ${inputBorder(doseFlag)}`}
                     />
                   </label>
@@ -547,13 +528,8 @@ export default function AddPrescriptionScreen({
 
                   {cand.frequencyType === 'fixed_times' && (
                     <div>
-                      <span className="flex items-center justify-between text-xs font-medium text-[#666066]">
-                        Fixed times (24h)
-                        {timesFlag && (
-                          <span className="font-semibold text-[#D97706]">
-                            Add time(s)
-                          </span>
-                        )}
+                      <span className="text-xs font-medium text-[#666066]">
+                        Times (optional, 24h)
                       </span>
                       <div className="mt-1.5 flex flex-wrap gap-2">
                         {cand.timesOfDay.map((t) => (
@@ -583,7 +559,7 @@ export default function AddPrescriptionScreen({
                               [cand.tempId]: e.target.value,
                             }))
                           }
-                          className={`min-h-[44px] rounded-xl border px-3 text-sm outline-none ${inputBorder(timesFlag)}`}
+                          className="min-h-[44px] rounded-xl border border-[#EAE5E3] bg-white px-3 text-sm outline-none focus:border-[#C81E4B]"
                         />
                         <button
                           type="button"
@@ -685,14 +661,9 @@ export default function AddPrescriptionScreen({
 
           <button
             type="submit"
-            disabled={isSaving}
-            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#C81E4B] px-5 text-sm font-semibold text-white transition hover:bg-[#A6173E] disabled:opacity-60"
+            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#C81E4B] px-5 text-sm font-semibold text-white transition hover:bg-[#A6173E]"
           >
-            {isSaving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Check className="h-4 w-4" />
-            )}
+            <Check className="h-4 w-4" />
             Confirm and save ({candidates.filter((c) => c.name.trim()).length})
           </button>
         </form>

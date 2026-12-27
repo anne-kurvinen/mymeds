@@ -1,24 +1,28 @@
 # MyMeds
 
-A small, calm, mobile-first web app for tracking medicines, doses, pharmacy pickups, and prescription renewals.
+A small, calm, mobile-first web app for tracking medicines, doses, pharmacy pickups, and prescription renewals. No login required—all medicines and prescription PDFs stay privately in your browser.
 
 ## Features (v1)
-- **Email & password accounts** with per-account private storage (`.data/`, gitignored).
-- **Today**: Overdue (red) and due-within-14-days (amber) pickup & prescription renewal reminders, plus a clean overview list of all medicines and exact doses.
-- **Add prescription (PDF)**: Upload a prescription PDF for server-side Claude API extraction into an editable confirmation form with per-field confidence indicators.
-- **Medicines**: Desktop table and mobile cards showing Medicine, Dose, Time of day, Pickups left (with next pickup date), and Renewal date.
-- **Medicine detail**: Full editable fields, pickup countdown & history, interval next-due date, and private PDF viewer.
-- **Settings**: Account info, sample data helper, and sign out.
+- **No login required:** Saves medicines and pickup logs locally in `localStorage` and uploaded prescription PDFs in `IndexedDB` (with JSON Export/Import in Settings).
+- **Today:** Overdue (red) and due-within-14-days (amber) pickup & prescription renewal reminders, plus a clean list of all medicines and their exact doses.
+- **Add prescription (PDF):** Upload a prescription PDF for server-side Claude API extraction into an editable confirmation form with per-field confidence indicators.
+- **Medicines:** Desktop table and mobile cards showing Medicine, Dose, Time of day, Pickups left (with next pickup date), and Renewal date.
+- **Medicine detail:** Full editable fields, pickup countdown & history, and private PDF viewer.
+- **Settings:** Storage overview, sample data helper, JSON backup export/import, and clear data.
 
-## Getting Started
+## Deploying to Vercel
+
+1. Import this repository at [vercel.com/new](https://vercel.com/new).
+2. *(Optional)* Add `ANTHROPIC_API_KEY` in **Project Settings → Environment Variables** to enable automatic Claude PDF prescription extraction.
+3. Click **Deploy**—no database setup required.
+
+## Running Locally
 
 ```bash
 npm install
 cp .env.example .env.local
-# Optional: add your ANTHROPIC_API_KEY in .env.local for Claude PDF extraction
+# Optional: add ANTHROPIC_API_KEY in .env.local for Claude PDF extraction
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
-
-> **Privacy note:** Account data and uploaded prescription PDFs are stored locally under `.data/` and are excluded from Git via `.gitignore`.
+Open [http://localhost:3000](http://localhost:3000).

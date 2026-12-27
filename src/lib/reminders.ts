@@ -1,4 +1,4 @@
-import type { DoseLog, Medicine, PickupLog } from './types';
+import type { Medicine, PickupLog } from './types';
 
 export function getLocalDateString(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -48,7 +48,7 @@ export function formatFrequencyLabel(med: Medicine): string {
     case 'fixed_times':
       return med.timesOfDay.length > 0
         ? `Daily at ${med.timesOfDay.join(', ')}`
-        : 'Daily at fixed times';
+        : 'Daily';
     case 'every_n_days':
       return med.intervalDays ? `Every ${med.intervalDays} days` : 'Every N days';
     case 'with_meals':
@@ -58,10 +58,6 @@ export function formatFrequencyLabel(med: Medicine): string {
   }
 }
 
-/**
- * Small Feature 2: Pickup countdown
- * Computes next pickup date based on the latest logged pickup (or stored nextPickupDate).
- */
 export function getComputedNextPickupDate(
   med: Medicine,
   pickupLogs: PickupLog[]
@@ -80,45 +76,17 @@ export function getComputedNextPickupDate(
   return med.nextPickupDate;
 }
 
-/**
- * Interval medicines (every_n_days):
- * Calculate next due date from the last date the user marked the dose as taken.
- */
-export function getIntervalNextDueDate(
-  med: Medicine,
-  doseLogs: DoseLog[],
-  todayStr: string = getLocalDateString()
-): string | null {
-  if (med.frequencyType !== 'every_n_days') return null;
-  const interval = med.intervalDays && med.intervalDays > 0 ? med.intervalDays : 1;
-
-  const takenLogs = doseLogs
-    .filter((l) => l.medicineId === med.id && l.status === 'taken')
-    .sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate));
-
-  if (takenLogs.length === 0) {
-    return med.scheduleStartDate || todayStr;
-  }
-  return addDays(takenLogs[0].scheduledDate, interval);
-}
-
 export interface CoreReminderItem {
   id: string;
   kind: 'pickup' | 'renewal';
   urgency: 'overdue' | 'due_soon';
   medicine: Medicine;
   dueDate: string | null;
-  daysDiff: number | null; // negative = overdue, 0 = today, positive = days left
+  daysDiff: number | null;
   headline: string;
   detail: string;
 }
 
-/**
- * CORE FEATURE: Pickup and renewal reminders
- * - Overdue (red) first, then due within 14 days (amber)
- * - Reminder when Pickups left is 1 (or 0), or renewal date is within 14 days,
- *   or next pickup date is overdue / within 14 days.
- */
 export function getCoreReminders(
   medicines: Medicine[],
   pickupLogs: PickupLog[],
@@ -130,7 +98,7 @@ export function getCoreReminders(
     const nextPickup = getComputedNextPickupDate(med, pickupLogs);
     const effectiveRenewalDate = med.renewalDate || med.prescriptionExpiryDate;
 
-    // 1. Pickup reminder (only when pickups remain and nextPickup exists)
+    // 1. Pickup reminder (when pickups remain and next pickup is overdue or within 14 days)
     if (nextPickup && (med.pickupsLeft === null || med.pickupsLeft > 0)) {
       const diff = daysBetween(todayStr, nextPickup);
       if (diff <= 14) {
@@ -208,7 +176,6 @@ export function getCoreReminders(
     }
   }
 
-  // Overdue (red) first, then due within 14 days (amber), sorted by soonest date
   items.sort((a, b) => {
     if (a.urgency !== b.urgency) {
       return a.urgency === 'overdue' ? -1 : 1;
@@ -220,198 +187,4 @@ export function getCoreReminders(
   });
 
   return items;
-}
-
-export interface TimedDoseItem {
-  key: string;
-  medicine: Medicine;
-  scheduledDate: string;
-  scheduledTime: string;
-  status: 'due' | 'taken' | 'missed';
-  log?: DoseLog;
-}
-
-export interface TextOnlyDoseItem {
-  key: string;
-  medicine: Medicine;
-  scheduledDate: string;
-  takenToday: boolean;
-  log?: DoseLog;
-  intervalNextDueDate?: string | null;
-  intervalDaysDiff?: number | null;
-}
-
-function isPast60Minutes(
-  scheduledDate: string,
-  scheduledTime: string,
-  now: Date
-): boolean {
-  const [y, m, d] = scheduledDate.split('-').map(Number);
-  const [hh, mm] = scheduledTime.split(':').map(Number);
-  const scheduled = new Date(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0);
-  return now.getTime() - scheduled.getTime() >= 60 * 60 * 1000;
-}
-
-/**
- * Today's fixed-time doses (with automatic 60-minute missed detection).
- */
-export function getTodaysTimedDoses(
-  medicines: Medicine[],
-  doseLogs: DoseLog[],
-  now: Date = new Date()
-): TimedDoseItem[] {
-  const todayStr = getLocalDateString(now);
-  const logMap = new Map<string, DoseLog>();
-
-  for (const log of doseLogs) {
-    if (log.scheduledDate === todayStr && log.scheduledTime) {
-      logMap.set(`${log.medicineId}__${log.scheduledTime}`, log);
-    }
-  }
-
-  const items: TimedDoseItem[] = [];
-  for (const med of medicines) {
-    if (med.frequencyType !== 'fixed_times') continue;
-    for (const time of med.timesOfDay) {
-      const key = `${med.id}__${time}`;
-      const log = logMap.get(key);
-      let status: 'due' | 'taken' | 'missed' = 'due';
-      if (log?.status === 'taken') {
-        status = 'taken';
-      } else if (log?.status === 'missed' || isPast60Minutes(todayStr, time, now)) {
-        status = 'missed';
-      }
-
-      items.push({
-        key,
-        medicine: med,
-        scheduledDate: todayStr,
-        scheduledTime: time,
-        status,
-        log,
-      });
-    }
-  }
-
-  items.sort((a, b) => {
-    const t = a.scheduledTime.localeCompare(b.scheduledTime);
-    if (t !== 0) return t;
-    return a.medicine.name.localeCompare(b.medicine.name);
-  });
-
-  return items;
-}
-
-/**
- * Today's text-only / non-fixed-time doses:
- * - with_meals, as_needed, and every_n_days (showing next due date)
- */
-export function getTodaysTextOnlyDoses(
-  medicines: Medicine[],
-  doseLogs: DoseLog[],
-  now: Date = new Date()
-): TextOnlyDoseItem[] {
-  const todayStr = getLocalDateString(now);
-  const items: TextOnlyDoseItem[] = [];
-
-  for (const med of medicines) {
-    // Only skip fixed_times medicines that actually have clock times set
-    if (med.frequencyType === 'fixed_times' && med.timesOfDay.length > 0) continue;
-
-    const todayLog = doseLogs.find(
-      (l) =>
-        l.medicineId === med.id &&
-        l.scheduledDate === todayStr &&
-        l.status === 'taken'
-    );
-
-    if (med.frequencyType === 'every_n_days') {
-      const nextDue = getIntervalNextDueDate(med, doseLogs, todayStr);
-      const diff = nextDue ? daysBetween(todayStr, nextDue) : 0;
-      // Show on Today if taken today, due today, overdue, or due within 3 days
-      if (todayLog || diff <= 3) {
-        items.push({
-          key: `text-${med.id}-${todayStr}`,
-          medicine: med,
-          scheduledDate: todayStr,
-          takenToday: Boolean(todayLog),
-          log: todayLog,
-          intervalNextDueDate: nextDue,
-          intervalDaysDiff: diff,
-        });
-      }
-      continue;
-    }
-
-    items.push({
-      key: `text-${med.id}-${todayStr}`,
-      medicine: med,
-      scheduledDate: todayStr,
-      takenToday: Boolean(todayLog),
-      log: todayLog,
-    });
-  }
-
-  items.sort((a, b) => a.medicine.name.localeCompare(b.medicine.name));
-  return items;
-}
-
-export interface MissedDoseItem {
-  key: string;
-  medicine: Medicine;
-  scheduledDate: string;
-  scheduledTime: string;
-}
-
-/**
- * SMALL FEATURE 1: Missed-dose log (last 7 days)
- * Any fixed-time dose not marked taken within 60 minutes of its scheduled time.
- */
-export function getMissedDosesLast7Days(
-  medicines: Medicine[],
-  doseLogs: DoseLog[],
-  now: Date = new Date()
-): MissedDoseItem[] {
-  const todayStr = getLocalDateString(now);
-  const takenSet = new Set<string>();
-
-  for (const log of doseLogs) {
-    if (log.status === 'taken' && log.scheduledTime) {
-      takenSet.add(`${log.medicineId}__${log.scheduledDate}__${log.scheduledTime}`);
-    }
-  }
-
-  const missed: MissedDoseItem[] = [];
-
-  for (let offset = 0; offset >= -6; offset--) {
-    const dateStr = addDays(todayStr, offset);
-
-    for (const med of medicines) {
-      if (med.frequencyType !== 'fixed_times') continue;
-      if (med.scheduleStartDate && dateStr < med.scheduleStartDate) continue;
-
-      for (const time of med.timesOfDay) {
-        const key = `${med.id}__${dateStr}__${time}`;
-        if (takenSet.has(key)) continue;
-
-        if (isPast60Minutes(dateStr, time, now)) {
-          missed.push({
-            key,
-            medicine: med,
-            scheduledDate: dateStr,
-            scheduledTime: time,
-          });
-        }
-      }
-    }
-  }
-
-  // Newest missed first
-  missed.sort((a, b) => {
-    const d = b.scheduledDate.localeCompare(a.scheduledDate);
-    if (d !== 0) return d;
-    return b.scheduledTime.localeCompare(a.scheduledTime);
-  });
-
-  return missed;
 }
