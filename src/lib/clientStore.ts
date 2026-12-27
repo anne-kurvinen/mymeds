@@ -2,8 +2,118 @@ import { addDays, getLocalDateString } from './reminders';
 import type { LocalStoreState, Medicine, PickupLog } from './types';
 
 export const STORAGE_KEY = 'mymeds_local_v1';
+const ACCOUNTS_KEY = 'mymeds_local_accounts_v1';
+const ACTIVE_USER_KEY = 'mymeds_local_active_user_v1';
 const PDF_DB_NAME = 'mymeds_pdfs_v1';
 const PDF_STORE_NAME = 'pdfs';
+
+export interface LocalUser {
+  email: string;
+  createdAt: string;
+}
+
+interface StoredLocalAccount {
+  email: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+async function hashLocalPassword(email: string, password: string): Promise<string> {
+  const input = `${email.toLowerCase()}::${password}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const data = new TextEncoder().encode(input);
+    const digest = await window.crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  return btoa(unescape(encodeURIComponent(input)));
+}
+
+function readLocalAccounts(): StoredLocalAccount[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(ACCOUNTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function loadActiveLocalUser(): LocalUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LocalUser>;
+    if (!parsed?.email) return null;
+    return {
+      email: parsed.email,
+      createdAt: parsed.createdAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function signUpLocalAccount(
+  emailRaw: string,
+  password: string
+): Promise<{ user?: LocalUser; error?: string }> {
+  const email = emailRaw.trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { error: 'Please enter a valid email address.' };
+  }
+  if (password.length < 6) {
+    return { error: 'Password must be at least 6 characters.' };
+  }
+
+  const accounts = readLocalAccounts();
+  if (accounts.some((a) => a.email === email)) {
+    return { error: 'An account with this email already exists. Try signing in.' };
+  }
+
+  const passwordHash = await hashLocalPassword(email, password);
+  const createdAt = new Date().toISOString();
+  accounts.push({ email, passwordHash, createdAt });
+  window.localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+
+  const user: LocalUser = { email, createdAt };
+  window.localStorage.setItem(ACTIVE_USER_KEY, JSON.stringify(user));
+  return { user };
+}
+
+export async function signInLocalAccount(
+  emailRaw: string,
+  password: string
+): Promise<{ user?: LocalUser; error?: string }> {
+  const email = emailRaw.trim().toLowerCase();
+  if (!email || !password) {
+    return { error: 'Please enter both email and password.' };
+  }
+
+  const accounts = readLocalAccounts();
+  const match = accounts.find((a) => a.email === email);
+  if (!match) {
+    return { error: 'No account found with this email on this browser. Switch to Sign up to create one.' };
+  }
+
+  const passwordHash = await hashLocalPassword(email, password);
+  if (match.passwordHash !== passwordHash) {
+    return { error: 'Incorrect password.' };
+  }
+
+  const user: LocalUser = { email: match.email, createdAt: match.createdAt };
+  window.localStorage.setItem(ACTIVE_USER_KEY, JSON.stringify(user));
+  return { user };
+}
+
+export function signOutLocalAccount(): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(ACTIVE_USER_KEY);
+}
 
 export function getEmptyStore(): LocalStoreState {
   return {

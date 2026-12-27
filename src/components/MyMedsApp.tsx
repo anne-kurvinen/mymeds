@@ -1,18 +1,22 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarCheck2, Pill, Plus, Settings } from 'lucide-react';
+import { CalendarCheck2, LogIn, Pill, Plus, Settings, User } from 'lucide-react';
 import {
   buildSampleData,
   clearAllLocalPdfs,
   generateId,
   getEmptyStore,
+  loadActiveLocalUser,
   loadLocalStore,
   saveLocalStore,
+  signOutLocalAccount,
+  type LocalUser,
 } from '@/lib/clientStore';
 import { addDays, getCoreReminders, getLocalDateString } from '@/lib/reminders';
 import type { LocalStoreState, Medicine, PickupLog } from '@/lib/types';
 import AddPrescriptionScreen from './AddPrescriptionScreen';
+import AuthModal from './AuthModal';
 import MedicineDetailScreen from './MedicineDetailScreen';
 import MedicinesScreen from './MedicinesScreen';
 import SettingsScreen from './SettingsScreen';
@@ -25,6 +29,8 @@ export default function MyMedsApp() {
   const [store, setStore] = useState<LocalStoreState>(getEmptyStore);
   const [screen, setScreen] = useState<Screen>('today');
   const [selectedMedId, setSelectedMedId] = useState<string | null>(null);
+  const [user, setUser] = useState<LocalUser | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -36,6 +42,7 @@ export default function MyMedsApp() {
 
   useEffect(() => {
     setStore(loadLocalStore());
+    setUser(loadActiveLocalUser());
     setHydrated(true);
   }, []);
 
@@ -142,6 +149,17 @@ export default function MyMedsApp() {
     setSelectedMedId(null);
     setScreen('today');
     showToast('All local data cleared');
+  }
+
+  function handleAuthenticated(nextUser: LocalUser) {
+    setUser(nextUser);
+    showToast(`Signed in as ${nextUser.email}`);
+  }
+
+  function handleSignOut() {
+    signOutLocalAccount();
+    setUser(null);
+    showToast('Signed out');
   }
 
   function openMedicineDetail(medId: string) {
@@ -253,21 +271,65 @@ export default function MyMedsApp() {
               <Settings className="h-4 w-4" />
               Settings
             </button>
+
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setScreen('settings')}
+                className="ml-1 inline-flex min-h-[44px] max-w-[180px] items-center gap-1.5 rounded-xl border border-[#EAE5E3] bg-[#FAF8F8] px-3 text-xs font-semibold text-[#1F1D20] hover:bg-[#FDECE7]"
+                title={`Signed in as ${user.email}`}
+              >
+                <User className="h-3.5 w-3.5 shrink-0 text-[#C81E4B]" />
+                <span className="truncate">{user.email}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="ml-1 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#EAE5E3] bg-white px-3.5 text-sm font-semibold text-[#1F1D20] transition hover:bg-[#FDECE7] hover:text-[#C81E4B]"
+              >
+                <LogIn className="h-4 w-4" />
+                Sign in
+              </button>
+            )}
           </nav>
 
-          {/* Mobile Settings Button */}
-          <button
-            type="button"
-            onClick={() => setScreen('settings')}
-            className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl md:hidden ${
-              screen === 'settings'
-                ? 'bg-[#FDECE7] text-[#C81E4B]'
-                : 'text-[#666066] hover:bg-[#FAF8F8]'
-            }`}
-            aria-label="Settings"
-          >
-            <Settings className="h-5 w-5" />
-          </button>
+          {/* Mobile Right Actions: Sign in + Settings */}
+          <div className="flex items-center gap-1.5 md:hidden">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => setScreen('settings')}
+                className="inline-flex min-h-[44px] max-w-[130px] items-center gap-1 rounded-xl border border-[#EAE5E3] bg-[#FAF8F8] px-2.5 text-xs font-semibold text-[#1F1D20]"
+                aria-label="Account"
+              >
+                <User className="h-3.5 w-3.5 shrink-0 text-[#C81E4B]" />
+                <span className="truncate">{user.email.split('@')[0]}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#EAE5E3] bg-white px-3 text-xs font-semibold text-[#1F1D20] hover:bg-[#FDECE7] hover:text-[#C81E4B]"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Sign in
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setScreen('settings')}
+              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl ${
+                screen === 'settings'
+                  ? 'bg-[#FDECE7] text-[#C81E4B]'
+                  : 'text-[#666066] hover:bg-[#FAF8F8]'
+              }`}
+              aria-label="Settings"
+            >
+              <Settings className="h-5 w-5" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -322,6 +384,9 @@ export default function MyMedsApp() {
             {screen === 'settings' && (
               <SettingsScreen
                 store={store}
+                user={user}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onSignOut={handleSignOut}
                 onLoadSampleData={handleLoadSampleData}
                 onImportBackup={handleImportBackup}
                 onClearAll={handleClearAll}
@@ -391,6 +456,12 @@ export default function MyMedsApp() {
           </button>
         </div>
       </nav>
+      {/* Optional Sign in / Sign up modal */}
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
     </div>
   );
 }

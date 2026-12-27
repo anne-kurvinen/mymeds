@@ -1,11 +1,15 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { Download, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { Download, LogIn, LogOut, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import type { LocalUser } from '@/lib/clientStore';
 import type { LocalStoreState } from '@/lib/types';
 
 interface SettingsScreenProps {
   store: LocalStoreState;
+  user: LocalUser | null;
+  onOpenAuth: () => void;
+  onSignOut: () => void;
   onLoadSampleData: () => Promise<void>;
   onImportBackup: (data: LocalStoreState) => void;
   onClearAll: () => Promise<void>;
@@ -13,6 +17,9 @@ interface SettingsScreenProps {
 
 export default function SettingsScreen({
   store,
+  user,
+  onOpenAuth,
+  onSignOut,
   onLoadSampleData,
   onImportBackup,
   onClearAll,
@@ -65,7 +72,45 @@ export default function SettingsScreen({
     <div className="mx-auto max-w-lg space-y-6">
       <div>
         <h2 className="text-2xl font-bold tracking-tight text-[#1F1D20]">Settings</h2>
-        <p className="mt-0.5 text-sm text-[#666066]">Local device storage &amp; backups</p>
+        <p className="mt-0.5 text-sm text-[#666066]">Account, local storage &amp; backups</p>
+      </div>
+
+      {/* Optional Account Card */}
+      <div className="rounded-3xl border border-[#EAE5E3] bg-white p-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#666066]">
+              Account
+            </p>
+            <p className="mt-1 text-sm font-semibold text-[#1F1D20]">
+              {user ? user.email : 'Using without signing in'}
+            </p>
+            <p className="mt-0.5 text-xs text-[#666066]">
+              {user
+                ? 'Signed in on this browser.'
+                : 'Sign in or create an account anytime (optional).'}
+            </p>
+          </div>
+          {user ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#EAE5E3] bg-[#FAF8F8] px-4 text-sm font-semibold text-[#1F1D20] hover:bg-[#FDECE7]"
+            >
+              <LogOut className="h-4 w-4" />
+              Sign out
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#C81E4B] px-4 text-sm font-semibold text-white hover:bg-[#A6173E]"
+            >
+              <LogIn className="h-4 w-4" />
+              Sign in / Sign up
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="rounded-3xl border border-[#EAE5E3] bg-white p-5">
