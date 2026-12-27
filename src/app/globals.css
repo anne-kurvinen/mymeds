@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+:root {
+  --canvas: #FAF8F8;
+  --surface: #FFFFFF;
+  --blush: #FDECE7;
+  --border-subtle: #EAE5E3;
+  --ink: #1F1D20;
+  --ink-muted: #666066;
+  --accent: #C81E4B;
+  --accent-hover: #A6173E;
+  --overdue: #DC2626;
+  --overdue-bg: #FEF2F2;
+  --due-soon: #D97706;
+  --due-soon-bg: #FFFBEB;
+  --taken: #15803D;
+  --taken-bg: #F0FDF4;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+button,
+[role="button"] {
+  cursor: pointer;
+}
