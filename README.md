@@ -14,7 +14,8 @@ A small, calm, mobile-first web app for tracking medicines, doses, pharmacy pick
 
 1. Import this repository at [vercel.com/new](https://vercel.com/new).
 2. *(Optional)* Add `ANTHROPIC_API_KEY` in **Project Settings → Environment Variables** to enable automatic Claude PDF prescription extraction.
-3. Click **Deploy**—no database setup required.
+3. *(Optional)* Add `RESEND_API_KEY` (and `RESEND_FROM_EMAIL`) to enable 1-click direct emailing of the Medication List PDF to a doctor's office (without it, the app downloads the PDF and opens your email client automatically).
+4. Click **Deploy**—no database setup required.
 
 ## Running Locally
 

@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Clock,
   FileUp,
+  Mail,
   PackageCheck,
   RefreshCw,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ import {
   getUpcomingPrescriptions,
 } from '@/lib/reminders';
 import type { Medicine, PickupLog } from '@/lib/types';
+import SendToDoctorModal from './SendToDoctorModal';
 
 interface TodayScreenProps {
   medicines: Medicine[];
@@ -39,6 +41,7 @@ export default function TodayScreen({
   onLoadSampleData,
 }: TodayScreenProps) {
   const [showUpcoming, setShowUpcoming] = useState(true);
+  const [doctorModalOpen, setDoctorModalOpen] = useState(false);
   const now = new Date();
   const todayStr = getLocalDateString(now);
 
@@ -308,7 +311,22 @@ export default function TodayScreen({
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setDoctorModalOpen(true)}
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C81E4B] px-5 text-sm font-semibold text-white transition hover:bg-[#A6173E]"
+        >
+          <Mail className="h-4 w-4" />
+          Send to doctor&apos;s office (PDF)
+        </button>
       </section>
+
+      <SendToDoctorModal
+        isOpen={doctorModalOpen}
+        onClose={() => setDoctorModalOpen(false)}
+        medicines={uniqueMedicines}
+      />
     </div>
   );
 }
